@@ -1,0 +1,11 @@
+One continuous five-second arcade racing shot, 16:9, full speed. Start from the Liberty image. Track backward at wheel height just ahead of the Nutcracker’s blue quad. Keep all six racers on their original vehicles, taking different lines through the bend.
+
+0–2s — The snowman brakes late at the giant Christmas tree. His ice-blue kart snaps sideways into the inside lane, front wheels countersteering. The bikes lean into the bend a beat later.
+
+2–3s — The kart brushes the quad. A sharp burst of translucent ice shards skips across the asphalt. The quad’s suspension kicks and the Nutcracker runs wide.
+
+3–5s — The snowman catches grip and surges one kart length ahead. Swing the camera with him as the Statue of Liberty and gold-crowned Art Deco towers open up across the water.
+
+Unreal Engine 5 look with Lumen-style bounced light, wet PBR asphalt, subtle cel-shaded faces and crisp rim lighting. A peach-to-magenta-to-indigo sunset reflects in the bay. Soft Gaussian bloom only around the torch, windows and fairy lights. Directional motion blur on passing rails and spinning wheels. Keep faces and silhouettes sharp.
+
+Niagara-style tire particles flare only during slips and fade quickly. Snowman throws cyan ice crystals, Gingerbread kicks up golden snow, Rudolph trails chestnut powder with ruby sparks, Santa sprays pearl-white frost, Elf scatters emerald glitter, Nutcracker sheds cobalt sparks tipped in gold. Keep trails low and thin. No cuts, slow motion, HUD or text.

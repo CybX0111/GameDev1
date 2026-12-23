@@ -1,0 +1,15 @@
+# Unreal rebuilds these by itself
+**/Binaries/
+**/DerivedDataCache/
+**/Intermediate/
+**/Saved/
+**/__pycache__/
+# Personal connection file and backups
+.mcp.json
+*.blend1
+*.blend2
+# Obsidian window layout
+.obsidian/workspace*.json
+# Setup helper
+MOVE GAME IN.bat
+move-log.txt
