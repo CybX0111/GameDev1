@@ -1,5 +1,7 @@
 from math import sin,dist,hypot
 from bisect import bisect_right
+HALF=4.2 # drivable distance from the centre line to each edge, metres
+TIERS=((2.3,3,1.5),(1.35,2,1.),(.6,1,.55)) # drift charge, spark level, boost seconds
 class Records:
  def __init__(self,file):
   self.file=file;self.best=float('inf')
@@ -13,19 +15,27 @@ class Records:
   return True,t
 class Race:
  def __init__(self,path,pick):
+  n=len(path);path=[[sum(w*path[(i+k)%n][c] for k,w in ((-2,.0625),(-1,.25),(0,.375),(1,.25),(2,.0625))) for c in range(3)] for i in range(n)] # iron out wobble in the route points
   self.p=list(path)+[path[0]]; self.d=[0.]
   for a,b in zip(self.p,self.p[1:]):self.d.append(self.d[-1]+dist(a,b))
   self.L=self.d[-1];self.pick=pick;self.done=False;self.t=-3.;self.charge=1.;self.place=1;self.times={};self.order=[];self.cue=None;self.slide=0.;self.drift=0.
-  self.cars=[[-4-5*(i//2),(-1 if i%2 else 1)*2.,0.] for i in range(6)]
+  self.level=0;self.mini=0.;self.lean=0.
+  self.launch=False;self.held=False
+  self.cars=[[-4-5*(i//3),(i%3-1)*2.8,0.] for i in range(6)]
  def at(self,s,x=0):
-  s%=self.L;i=bisect_right(self.d,s)-1;f=(s-self.d[i])/(self.d[i+1]-self.d[i]);a,b=self.p[i:i+2];u,v,w=[j+(k-j)*f for j,k in zip(a,b)]
+  s%=self.L;i=bisect_right(self.d,s)-1;f=(s-self.d[i])/(self.d[i+1]-self.d[i]);n=len(self.p)-1
+  # Curve through the route points. Straight pieces between them kick the kart sideways at every point.
+  u,v,w=[.5*(2*b+(c-a)*f+(2*a-5*b+4*c-d)*f*f+(3*b-a-3*c+d)*f*f*f) for a,b,c,d in zip(self.p[(i-1)%n],self.p[i],self.p[i+1],self.p[(i+2)%n])]
   if x:
    l,m,_=self.at(s-2);h,n,_=self.at(s+2);g=x/max(.01,hypot(h-l,n-m));u-=(n-m)*g;v+=(h-l)*g
   return u,v,w
  def tick(self,dt,gas,brake,turn,boost,drifting=False):
   if self.done:return
   self.t+=dt
-  if self.t<0:return
+  if self.t < -1e-8:
+   self.held=boost
+   return
+  self.t=max(0.,self.t)
   solo=getattr(self,"solo",False)
   for i,c in enumerate(self.cars):
    if solo and i!=self.pick:continue
@@ -38,7 +48,11 @@ class Race:
     continue
    s,x,v=c
    if i==self.pick:
-    if boost and not getattr(self,'held',False) and gas and not brake and self.charge==1:self.burst=3.
+    tap=boost and not self.held
+    if tap and gas and not brake and self.charge==1:
+     if self.t<=.18 and gas>=.98:
+      self.launch=True;self.burst=1.2;v+=6.
+     elif self.t>.35:self.burst=3.
     self.held=boost
     use=self.boosting=getattr(self,'burst',0)>1e-8 and gas and not brake
     if use:
@@ -46,42 +60,48 @@ class Race:
     else:
      self.burst=0.;self.charge=min(1,self.charge+dt/6)
      if self.charge>.999999:self.charge=1.
-    target=0 if brake or not gas else 38 if use else 29*float(gas)
+    self.mini=0. if brake else max(0.,self.mini-dt)
+    target=(0 if v>0 else -10*float(brake)) if brake else 0 if not gas else 38 if use else 36 if self.mini else 29*float(gas)
     turn=max(-1,min(1,turn))
     if drifting and not getattr(self,'driftHeld',False) and v>7 and getattr(self,'air',0)<=0:self.air=.22
     self.driftHeld=drifting;self.air=max(0.,getattr(self,'air',0)-dt);phase=self.air/.22;self.hop=120*phase*(1-phase)
     dr=drifting and v>7 and not brake and self.air<=0
-    if dr:target*=1-.105*abs(turn)**1.5
+    # Keep full pace while sliding; the stick controls the arc.
     if not drifting or brake or v<=7:self.skidSide=0
     elif not getattr(self,'skidSide',0) and abs(turn)>.18:self.skidSide=1 if turn>0 else -1
     skidding=dr and getattr(self,'skidSide',0)!=0
-    if skidding:self.drift=min(2.8,self.drift+dt)
+    if skidding:
+     self.drift=min(2.8,self.drift+dt*(.8+.5*max(0,turn*self.skidSide)))
+     self.level=next((n for need,n,_ in TIERS if self.drift>=need),0)
     elif self.drift:
-     if not drifting and self.drift>=1.99 and not brake and v>7 and not use:
-      self.puff=.34;v+=2.65
-     self.drift=0.
+     if not drifting and self.level and not brake and v>7:
+      self.puff=.34;self.mini=max(self.mini,next(t for _,n,t in TIERS if n==self.level))
+     self.drift=0.;self.level=0
     self.puff=max(0.,getattr(self,'puff',0)-dt) if not brake else 0.
-    if self.puff and not drifting:
-     p=min(1,self.puff/.34);self.hop=max(self.hop,68*p*(1-p))
     from math import exp,cos
     steer=turn*(.55+.45*abs(turn))
-    if skidding:steer=.17*self.skidSide+.81*steer
+    if skidding:
+     into=turn*self.skidSide;steer=self.skidSide*(.42+(.5 if into>0 else .34)*into) # stick tightens or widens the slide, never flips it
+    self.lean+=((.16*self.skidSide if skidding else 0.)-self.lean)*(1-exp(-dt*9))
     from math import atan2,pi
     def tangent(at):
      ax,ay,_=self.at(at-1);bx,by,_=self.at(at+1);return atan2(by-ay,bx-ax)
     road=tangent(s);self.bearing=getattr(self,'bearing',road)
-    rate=steer*min(1,v/4)*(2.28 if dr else 1.76)*min(1,26/max(1,v))
+    rate=steer*max(-1,min(1,v/4))*(2.5 if skidding else 1.76)*min(1,26/max(1,v))
     self.yawrate=getattr(self,'yawrate',0)+(rate-getattr(self,'yawrate',0))*(1-exp(-dt*17))
     self.bearing+=self.yawrate*dt
     self.heading=(self.bearing-road+pi)%(2*pi)-pi
-    self.slip=getattr(self,'slip',0)+(self.yawrate*(.31 if dr else .028)-getattr(self,'slip',0))*(1-exp(-dt*(8 if dr else 23)))
+    self.slip=getattr(self,'slip',0)+(self.yawrate*(.31 if skidding else .028)-getattr(self,'slip',0))*(1-exp(-dt*(8 if skidding else 10)))
     travel=self.heading-self.slip
     self.slide=sin(travel)*v
     x+=self.slide*dt
-    if abs(x)>4.2:
-     edge=1 if x>0 else -1;x=edge*4.18
-     if edge*self.slide>0:
-      v*=max(.34,1-abs(sin(travel))*.84);self.bearing=road+(.0 if cos(travel)>=0 else pi)-edge*.095*(1 if cos(travel)>=0 else -1);self.slip=0;self.yawrate=0
+    self.wall=abs(x)>=HALF and x*self.slide>0
+    if self.wall:
+     # Redirect outward motion along the rail, without a rebound or drag.
+     x=HALF if x>0 else -HALF
+     travel=0. if cos(travel)>=0 else pi
+     self.slide=self.slip=self.yawrate=0.
+     self.bearing=road+travel
 
    else:
     target=25+i*.55+1.8*sin(self.t*.6+i)
@@ -90,14 +110,18 @@ class Race:
      if i!=j and 0<q-s<12 and abs(x-y)<2.6:aim=y+3 if y<0 else y-3
     x+=max(-4*dt,min(4*dt,aim-x))
    if i==self.pick:
-    accel=23 if use else 16*float(gas);decel=6+24*float(brake)
+    accel=23 if use or self.mini else 16*float(gas);decel=6+24*float(brake)
+    if v<=0 and brake:decel=10*float(brake)
+    if v<0:accel=6+24*float(gas)
     v+=max(-decel*dt,min(accel*dt,target-v));q=s+v*dt*cos(travel)
-    self.heading=(self.bearing-tangent(q)+pi)%(2*pi)-pi
+    next_road=tangent(q)
+    if self.wall:self.bearing=next_road+travel
+    self.heading=(self.bearing-next_road+pi)%(2*pi)-pi
    else:
-    v+=max(-10*dt,min(12*dt,target-v));q=s+v*dt
+    v+=max(-10*dt,min(16*dt,target-v));q=s+v*dt
    for j,(a,b,_) in enumerate(self.cars):
     if not solo and j not in self.times and i!=j and 0<a-s<5 and abs(x-b)<2.3:q=min(q,max(s,a-3.6))
-   c[:]=q,max(-4.2,min(4.2,x)),v
+   c[:]=q,max(-HALF,min(HALF,x)),v
    if q>=3*self.L:
     self.times[i]=self.t-dt*(q-3*self.L)/max(.00001,q-s);c[2]=max(10.,v)
   self.order=sorted(self.times,key=self.times.get)
