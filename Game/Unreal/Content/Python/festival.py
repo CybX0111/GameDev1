@@ -60,9 +60,8 @@ def upgrade(actors):
 import random
 class Presents:
  labels=('FROST','SNOW','HOOK','NORTH STAR')
- stock=(2,3,1,3)
  def __init__(self,r):
-  self.r=r;self.item=self.ammo=self.roll=0;self.shots=[];self.block=False
+  self.r=r;self.item=self.ammo=0;self.got=self.spent=-9.;self.shots=[];self.block=False
   self.boxes=[[r.L*(.065+i/3),(-1,0,1)[i]*1.35,0] for i in range(3)]
   self.spin={};self.pull={};self.grace={};self.nos={};self.sound=[]
  def gap(self,a,b):return (a-b+self.r.L/2)%self.r.L-self.r.L/2
@@ -74,17 +73,15 @@ class Presents:
    if now<b[2]:continue
    for i in sorted(active,key=lambda i:i!=me):
     a,y,_=r.cars[i]
-    if abs(self.gap(a,b[0]))>1.55 or abs(y-b[1])>1.95:continue
+    if abs(self.gap(a,b[0]))>1.55 or abs(y-b[1])>2.3:continue
     if i==me:
-     if self.roll or self.ammo:continue
-     self.roll=1.4;self.sound.append('pickup')
+     # One at a time: a present still breaks if you are holding one, but you keep the one you have.
+     if self.ammo:self.sound.append('block')
+     else:self.item=random.randrange(4);self.ammo=1;self.got=now;self.sound+=['pickup','win']
     else:self.throw(i,random.randrange(4))
     b[2]=now+4;break
-  if self.roll:
-   self.roll=max(0,self.roll-dt)
-   if not self.roll:self.item=random.randrange(4);self.ammo=self.stock[self.item];self.sound.append('win')
   self.block=hold and self.item==0 and self.ammo>0
-  if fire and self.ammo and not self.block and self.throw(me,self.item):self.ammo-=1
+  if fire and self.ammo and not self.block and self.throw(me,self.item):self.ammo-=1;self.got=-9.;self.spent=now
   for i,end in list(self.nos.items()):
    if now>=end or i not in active:del self.nos[i];continue
    c=r.cars[i]
@@ -104,7 +101,7 @@ class Presents:
     if d>1.9 or l>(3.2 if k==0 else 1.55):continue
     spent=True
     if i==me and self.block and k in (1,2):
-     self.ammo-=1;self.block=self.ammo>0;self.sound.append('block');break
+     self.ammo-=1;self.spent=now;self.block=self.ammo>0;self.sound.append('block');break
     self.grace[i]=now+1.35
     if k==2:self.pull[i]=(owner,now+.72)
     else:
@@ -116,6 +113,12 @@ class Presents:
    if i not in active:del self.pull[i];continue
    a,y,_=r.cars[owner];c=r.cars[i];c[0]+=(a-4.6-c[0])*min(1,dt/max(dt,end-now));c[1]+=(y-c[1])*min(1,dt*6)
    if now>=end:del self.pull[i]
+ def label(self,now):
+  """Top left: a surprise when a present opens, what is left until it is used up, then nothing. Also says if it is news."""
+  name=self.labels[self.item]
+  if self.block:return 'FROST GUARD',False
+  if self.ammo:return (f'YOU GOT  {name}!',True) if 0<=now-self.got<1.6 else (name,False)
+  return (f'{name}!',False) if 0<=now-self.spent<.9 else ('',False)
  def throw(self,owner,k):
   r=self.r;a,y,_=r.cars[owner];target=None
   if k==3:
@@ -123,8 +126,7 @@ class Presents:
   if k==2:
    targets=[(z-a,i) for i,(z,_,_) in enumerate(r.cars) if i!=owner and i not in r.times and 0<z-a<65 and not r.solo]
    if not targets:
-    if r.solo:self.shots.append([2,owner,a+1.5,y,1.5,None]);return True
-    return False
+    self.shots.append([2,owner,a+1.5,y,1.5,None]);return True # nobody ahead: it flies off, but it is used up
    target=min(targets)[1];self.sound.append('hook')
   self.shots.append([k,owner,a+1.5,y,(6.4,2.,4.,1.45)[k],target]);return True
 
@@ -141,14 +143,32 @@ class HolidayDisplay:
   if self.state.get(a)!=(form,color):
    c=a.static_mesh_component;c.set_static_mesh(self.shapes[form]);c.set_material(0,self.mat[color]);a.set_actor_enable_collision(False);self.state[a]=(form,color)
   a.set_actor_hidden_in_game(False);a.set_actor_scale3d(V(*size));a.set_actor_location_and_rotation(p,rot,False,True)
+ def presents(self,session,visible):
+  """Blue presents with a red bow: they hover up and down, shatter when someone hits them, then pop back."""
+  live=session.movers.gifts if session.movers else []
+  if not live:return
+  game=session.gifts;r=game.r;now=r.t;me=r.cars[r.pick][0]
+  if getattr(self,'race',None) is not r:self.race=r;self.cools=[b[2] for b in game.boxes]
+  for j,(b,a) in enumerate(zip(game.boxes,live)):
+   s,x,cool=b;near=-15<game.gap(s,me)<160
+   p,ang=pose(r,s,x);p=p+V(0,0,132+26*math.sin(session.clock*2.6+j*2))
+   if cool!=self.cools[j]:
+    self.cools[j]=cool
+    if near and visible:
+     i=min((i for i in range(len(r.cars)) if not r.solo or i==r.pick),key=lambda i:abs(game.gap(r.cars[i][0],s)));yaw=math.radians(ang.yaw);v=r.cars[i][2]*82;session.movers.burst(p,V(math.cos(yaw)*v,math.sin(yaw)*v,0))
+   show=visible and near and now>=cool;a.set_actor_hidden_in_game(not show)
+   if show:k=min(1,(now-cool)/.3) if cool else 1.;k*=1+.35*math.sin(math.pi*k)*(k<1);a.set_actor_location_and_rotation(p,R(yaw=session.clock*48+j*40),False,True);a.set_actor_scale3d(V(k,k,k))
  def draw(self,session,eye,rot,pad):
   game=session.gifts;r=game.r;self.used=0;now=r.t;cam=session.cam
   visible=not session.menu and not r.done and r.pick not in r.times
+  self.presents(session,visible)
   if not self.board and session.movers:self.board=session.movers.panel
   if self.board:self.board.set_actor_hidden_in_game(not visible)
   if visible:
    s,x,v=r.cars[r.pick];clock=session.clock
+   live=session.movers.gifts if session.movers else []
    for j,(a,y,cool) in enumerate(game.boxes):
+    if live:break
     if now<cool or not -10<game.gap(a,s)<150:continue
     p,ang=pose(r,a,y);phase=clock*2+j;turn=R(yaw=phase*42);p+=V(28*math.cos(phase),28*math.sin(phase),116+22*math.sin(phase*1.6))
     wrap,ribbon=[('Fir','Champagne'),('Ice','Rose'),('Garnet','Stars'),('Amethyst','Turquoise')][j]
@@ -172,16 +192,20 @@ class HolidayDisplay:
     for j in range(10):
      angle=math.pi*j/5+clock*2;radius=85 if j%2 else 155
      self.part(loc+V(0,0,160)+kart.get_actor_right_vector()*(math.sin(angle)*radius)+V(0,0,math.cos(angle)*radius),rot,(.26,)*3,['Rose','Turquoise','Champagne','Ice','Amethyst'][(j+int(clock*9))%5])
+   for t0,p,hit in session.sparks:
+    age=(clock-t0)/.42
+    if 0<=age<1:
+     for j in range(5+round(5*hit)):
+      angle=j*2.4;reach=(60+150*hit)*age**.6*(1+.4*(j%3));self.part(p+V(math.cos(angle)*reach,math.sin(angle)*reach,70+(90+j*13%70)*age-150*age*age),rot,((.10+.12*hit)*(1-age),)*3,'Stars' if j%2 else 'Amber')
    if game.block:self.part(loc-f*178+V(0,0,85),rot,(.8,.8,1.7),'Ice','Cone')
    if r.pick in game.nos or getattr(r,'boosting',False) or getattr(r,'launch',False):
     for d in (-1,1):
      p=loc-f*152+kart.get_actor_right_vector()*(d*44)+V(0,0,37)
      self.part(p,kart.get_actor_rotation(),(1.8+.4*math.sin(49*clock),.42,.47),'Amber');self.part(p+f*29,kart.get_actor_rotation(),(1.24,.45,.49),'Stars')
-   label=game.labels[int(game.roll**2*9)%4]+' ...' if game.roll else f'{game.labels[game.item]} x{game.ammo}' if game.ammo else 'GIFT  --'
-   if game.block:label='FROST GUARD'
+   label,news=game.label(now)
    if -3<=now<.55:label='RED' if now<-2 else 'YELLOW' if now<0 else 'GREEN  GO!'
    if any(z[5]==r.pick for z in game.shots):label+='   HOOK!'
-   if session.movers and session.movers.fly and session.movers.fly[1]<4:label='HO HO HO!   FINAL LAP'
+   if session.movers and session.movers.fly and session.movers.fly[1]<4:label='HO HO HO!   FINAL LAP';news=False
    meter=min(10,round(1+5*pad[0]+4*abs(v)/40));rpm='|'*meter+'.'*(10-meter)
    left=f'P{r.place}   LAP {min(3,max(1,1+int(s/r.L)))}/3';right=f'{abs(v)*3.6:.0f} km/h   RPM [{rpm}]  D{r.level}'
    if not self.board:left+='   '+right
@@ -191,7 +215,9 @@ class HolidayDisplay:
     b.set_actor_hidden_in_game(False);b.set_actor_location_and_rotation(eye+fw*140+rt*(span*u0)+up*(h*v0),R(yaw=rot.yaw+180,pitch=-rot.pitch),False,True)
     text=b.get_component_by_class(u.TextRenderComponent)
     if b not in self.lit:self.lit[b]=text.set_text_material(u.load_asset('/Engine/EngineMaterials/UnlitText')) # readable in shade and coloured light
-    text.set_world_size((5 if b==self.board else 6)*span/140);text.set_text(msg)
+    text.set_world_size((5 if b==self.board else 6)*span/140*(1+.35*math.exp(-3*(now-game.got))*abs(math.cos(9*(now-game.got))) if news and b==self.obj['Board0'] else 1))
+    if b==self.obj['Board0']:text.set_text_render_color(u.Color(r=255,g=205,b=60,a=255) if news else u.Color(r=255,g=255,b=255,a=255))
+    text.set_text(msg)
   for j in range(self.used,36):self.obj['Flurry'+str(j)].set_actor_hidden_in_game(True)
 
 class Session:
@@ -202,7 +228,7 @@ class Session:
   # Motion blur smears the whole street at racing speed.
   for c in ('r.MotionBlurQuality 0','r.TSR.History.ScreenPercentage 150','r.Tonemapper.Sharpen 0.5'):u.SystemLibrary.execute_console_command(w,c)
   self.lens=self.cam.get_component_by_class(u.CameraComponent);self.fov=self.lens.field_of_view if self.lens else 90.;self.debt=0.;self.step=1/60;self.shown=-1;self.gifts=Presents(self.r);self.display=HolidayDisplay(self)
-  self.names=names;self.movers=self.audio=None;self.events=[]
+  self.names=names;self.sparks=[];self.movers=self.audio=None;self.events=[]
   try:self.movers=holiday_world.Movers(w)
   except Exception:u.log_warning(traceback.format_exc())
   try:
@@ -246,10 +272,14 @@ class Session:
    pad=(1. if down('W') else rt if rt>.06 else float(down('Gamepad_RightTrigger')),1. if down('S') or down('Gamepad_FaceButton_Right') else max(0.,(pc.get_input_analog_key_state(key('Gamepad_LeftTriggerAxis'))-.06)/.94) or float(down('Gamepad_LeftTrigger')),-turn,down('SpaceBar') or down('Gamepad_FaceButton_Bottom') or down('Gamepad_LeftShoulder'),down('LeftShift') or down('Gamepad_FaceButton_Left') or down('Gamepad_RightShoulder'))
    fire=bool(tap&{'Gamepad_FaceButton_Bottom'}) or (down('E') and not getattr(self,'eHeld',False))
    self.eHeld=down('E');guard=down('Gamepad_DPad_Down') or down('Q')
-   if self.gifts.ammo or self.gifts.roll or r.t>.25:pad=(*pad[:3],down('SpaceBar') or down('Gamepad_LeftShoulder'),pad[4])
+   if self.gifts.ammo or r.t>.25:pad=(*pad[:3],down('SpaceBar') or down('Gamepad_LeftShoulder'),pad[4])
    for sub in range(n):
     r.tick(go/n,*pad);self.gifts.step(go/n,fire and sub==0,guard)
    self.events+=self.gifts.sound;self.gifts.sound.clear()
+   for i,j,hit,a,b in r.hits:
+    self.sparks=self.sparks[-2:]+[(self.clock,pose(r,a,b)[0],hit)]
+    if r.pick in (i,j):self.events.append('crash' if hit>.3 else 'block')
+   r.hits.clear()
    if r.pick in r.times and not hasattr(r,'saved'):
     r.saved=True;records.finish(r.times[r.pick])
   speed=r.cars[r.pick][2]
@@ -264,6 +294,7 @@ class Session:
     yaw=math.degrees(getattr(r,'heading',0)+r.lean);ang=R(yaw=ang.yaw-yaw,roll=getattr(r,'yawrate',0)*2.1+r.lean*20);loc=loc+V(0,0,getattr(r,'hop',0))
    remaining=self.gifts.spin.get(i,0)-r.t if i in self.gifts.spin else 0
    if remaining>0:ang.yaw+=360*remaining/.78
+   ang.yaw+=r.wob[i];ang.roll+=r.wob[i]*.55;loc.z+=r.rise[i]
    self.obj[names[i]].set_actor_location_and_rotation(loc,ang,False,True)
   s,x,v=r.cars[r.pick];p,y=pose(r,s,x);a=math.radians(y.yaw);f=V(math.cos(a),math.sin(a),0);side=V(-math.sin(a),math.cos(a),0);eye=p-f*(610+v*1.6)+V(0,0,405);rot=R(yaw=y.yaw,pitch=-13)
   if not self.menu:
@@ -286,10 +317,9 @@ class Session:
    if r.done and not SOLO:
     p,y=pose(r,r.d[890],0);f=V(math.cos(math.radians(y.yaw)),math.sin(math.radians(y.yaw)),0);side=V(-f.y,f.x,0);p=p+V(0,0,1100);eye=p-f*1510+V(0,0,610);rot=R(yaw=y.yaw,pitch=-11)
     for j,idx in enumerate(r.order):
-     a=self.obj[names[idx]];a.set_actor_hidden_in_game(False);h=[255,165,95][j] if j<3 else 0;loc=p+side*[0,-430,430,-820,820,0][j]+f*([0,0,0,100,100,-590][j]);angle=y.yaw+180
-     if j<3:
-      stand=self.obj['Podium'+str(j)];stand.set_actor_scale3d(V(4,4,h/100));stand.set_actor_location_and_rotation(loc+V(0,0,h/2),R(yaw=y.yaw),False,True)
-     else:angle=y.yaw+[ -76,76,0][j-3];h=abs(math.sin(self.clock*5+j))*32
+     a=self.obj[names[idx]];a.set_actor_hidden_in_game(j>2)
+     if j>2:continue # only the top three are on show
+     h=[255,165,95][j];loc=p+side*[0,-430,430][j];angle=y.yaw+180;stand=self.obj['Podium'+str(j)];stand.set_actor_scale3d(V(4,4,h/100));stand.set_actor_location_and_rotation(loc+V(0,0,h/2),R(yaw=y.yaw),False,True)
      a.set_actor_location_and_rotation(loc+V(0,0,h),R(yaw=angle),False,True)
   if 'Flurry0' in self.obj:
    across=V(-f.y,f.x,0)

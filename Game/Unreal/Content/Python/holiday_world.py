@@ -16,7 +16,7 @@ class Movers:
   self.w=world;self.t=0.;self.items=[];self.puffs=[];self.fly=None;self.sleigh=None;self.beams=[]
   data=json.loads((Path(__file__).resolve().parent/'movers.json').read_text());self.loop=[(x,-y) for x,y in data['loop']];d=[0.]
   for a,b in zip(self.loop,self.loop[1:]+self.loop[:1]):d.append(d[-1]+math.dist(a,b))
-  self.d=d;self.data=data['items'];self.stage=None;self.trail=[];self.tries=0;self.panel=None;self.level=None
+  self.d=d;self.data=data['items'];self.stage=None;self.trail=[];self.gifts=[];self.shards=[];self.next=0;self.tries=0;self.panel=None;self.level=None
   if exists(ROOT+'Movers'):self.level=u.LevelStreamingDynamic.load_level_instance(world,ROOT+'Movers',V(),R())
   else:u.log_warning('Holiday world: the Movers level is missing, run MapImport.py')
  def bind(self):
@@ -26,7 +26,13 @@ class Movers:
   self.panel=got.pop('SpeedPanel',None)
   for i in self.data:
    if i['name'] in got:x,y,z=i['pivot'];self.items.append((i['kind'],got[i['name']],i,(x,-y,z)))
-  self.puffs=[(got['Puff_%s%d'%(t,k)],got[lead],k/6,t) for t,lead in (('express','Express0'),('steam','Steam0')) for k in range(6)];self.beams=[got['Beam%d'%k] for k in range(4)];self.trail=[got['Trail%d'%k] for k in range(14)];self.sleigh=got['Sleigh'];self.sleigh.set_actor_hidden_in_game(True)
+  parent=u.load_asset(ROOT+'Materials/M_Smoke')
+  for t,lead in (('express','Express0'),('steam','Steam0')):
+   pool=[]
+   while 'Puff_%s%d'%(t,len(pool)) in got:
+    a=got['Puff_%s%d'%(t,len(pool))];c=a.static_mesh_component;pool.append([a,c.create_dynamic_material_instance(0,parent) if parent else None,9.,V(),V()])
+   self.puffs.append(dict(train=t,lead=got[lead],pool=pool,wait=0.,turn=0))
+  self.gifts=[got['Gift%d'%k] for k in range(3) if 'Gift%d'%k in got];self.shards=[[got['Shard%02d'%k],9.,V(),V(),V(),1.] for k in range(36) if 'Shard%02d'%k in got];self.beams=[got['Beam%d'%k] for k in range(4)];self.trail=[got['Trail%d'%k] for k in range(14)];self.sleigh=got['Sleigh'];self.sleigh.set_actor_hidden_in_game(True)
   dj=[p for k,a,i,p in self.items if k=='beat'];self.stage=(sum(p[0] for p in dj)/len(dj),sum(p[1] for p in dj)/len(dj),1.) if dj else None
   u.log('Holiday world: %d moving pieces ready, stage %s'%(len(self.items),self.stage));return True
  def rail(self,s):
@@ -62,8 +68,15 @@ class Movers:
      if i['style']=='Bear':a.set_actor_location_and_rotation(V(x*100,y*100,z*100+hop*9),R(roll=sw*11,yaw=sw*10),False,True)
      elif i['style']=='Snowman':a.set_actor_location_and_rotation(V(x*100,y*100+sw*16,z*100+hop*20),R(yaw=sw*24),False,True);a.set_actor_scale3d(V(1+.05*(1-hop),1+.05*(1-hop),.93+.1*hop))
      else:a.set_actor_location_and_rotation(V(x*100,y*100,z*100+hop*26),R(yaw=360*max(0,(b/4)%1-.75)*4),False,True)
-  for a,lead,k,train in self.puffs:
-   q=(t*.55+k)%1;f=lead.get_actor_forward_vector();p=lead.get_actor_location();n,h=((2.7,3.9),(3.4,7.0))[train=='steam'];s=(.35+1.9*q)*(1-q)**.4*(1. if train=='express' else 1.4);a.set_actor_location(p+f*(n*100-q*620)+V(0,0,(h+q*3.6)*100),False,True);a.set_actor_scale3d(V(s,s,s*.85))
+  for s in self.puffs:self.smoke(s,dt)
+  dt=min(dt,.05) # a stutter must not skip the pieces flying apart
+  for q in self.shards:
+   if q[1]>1.25:continue
+   q[1]+=dt;a,age,p,v,spin,size=q
+   if q[1]>1.25:a.set_actor_location(V(0,0,-9000),False,True);continue
+   v.z-=1050*dt;p=q[2]=p+v*dt
+   if p.z<12:p.z=12;v.z=abs(v.z)*.45;v.x*=.8;v.y*=.8
+   k=size*min(1,(1.25-age)*2.4);a.set_actor_location_and_rotation(p,R(roll=spin.x*age,pitch=spin.y*age,yaw=spin.z*age),False,True);a.set_actor_scale3d(V(k,k,k))
   if self.stage:
    x,y,z=self.stage;near=(x-ex)**2+(y-ey)**2<60000
    for k,a in enumerate(self.beams):
@@ -80,6 +93,23 @@ class Movers:
     a=math.degrees(math.atan2(b[1]-f[1],f[0]-b[0]));self.sleigh.set_actor_location_and_rotation(V(p[0]*100,-p[1]*100,h*100),R(yaw=a,pitch=4+3*math.cos(t*2.6),roll=5*math.sin(t*1.7)),False,True);self.sleigh.set_actor_scale3d(V(1.25,1.25,1.25))
     for k,m in enumerate(self.trail):
      g=k+1;c=at(s-4-g*2.7);w=.15+.17*abs(math.sin(t*9+k*1.9))*(1-k/16);m.set_actor_location(V(c[0]*100+60*math.sin(k*2.1+t*3),-c[1]*100+60*math.cos(k*1.7+t*2),(h+.8-g*.22)*100),False,True);m.set_actor_scale3d(V(w,w,w))
+ def smoke(self,s,dt):
+  """Chuffs from the funnel. Each puff stays where it was let out, swells, drifts up and fades."""
+  big=s['train']=='steam';life=3.4 if big else 2.4;s['wait']-=dt
+  if s['wait']<=0 and s['pool']:
+   s['wait']=life/len(s['pool']);lead=s['lead'];f=lead.get_actor_forward_vector();n,h=(3.4,7.0) if big else (2.7,3.9);q=s['pool'][s['turn']%len(s['pool'])];s['turn']+=1
+   q[2]=0.;q[3]=lead.get_actor_location()+f*(n*100)+V(random.uniform(-15,15),random.uniform(-15,15),h*100);q[4]=f*(330 if big else 260)+V(random.uniform(-45,45),random.uniform(-45,45),random.uniform(330,430))
+  for q in s['pool']:
+   if q[2]>life:continue
+   q[2]+=dt;a,m,age,p,v=q;t=age/life
+   if t>=1:a.set_actor_location(V(0,0,-9000),False,True);q[2]=9.;continue
+   k=1-1.1*dt;q[4]=v=V(v.x*k,v.y*k,v.z*(1-.55*dt));q[3]=p=p+v*dt;w=(.75+2.9*t**.7)*(1. if big else .62);a.set_actor_location(p,False,True);a.set_actor_scale3d(V(w,w,w*.88))
+   if m:m.set_scalar_parameter_value('Fade',.92*min(1,t*14)*(1-t)**1.2)
+ def burst(self,p,push):
+  """A present breaks into spinning pieces that fly along with whoever hit it."""
+  for i in range(min(18,len(self.shards))):
+   q=self.shards[(self.next+i)%len(self.shards)];g=random.uniform(0,math.tau);h=random.uniform(-.35,1.);o=V(math.cos(g)*math.sqrt(1-h*h),math.sin(g)*math.sqrt(1-h*h),h);q[1:]=[0.,p+o*random.uniform(20,65),push+o*random.uniform(260,640)+V(0,0,240),V(*(random.uniform(-720,720) for _ in range(3))),random.uniform(.38,.85)]
+  self.next+=18
 class Sound:
  """Engines, drift, trains, the rink and the playlist, all through Unreal so they mix together."""
  LEVEL=dict(ATV=.50,Bike=.44,Kart=.42)
@@ -132,7 +162,7 @@ class Sound:
   if close>.12 and self.choo<=0 and not session.menu:self.play('ChooChoo',.25+.6*close);self.choo=17.;self.duck=2.6
   if movers and movers.stage:self.hold('rave','RaveLoop',.55*near(V(movers.stage[0]*100,movers.stage[1]*100,0),85))
   # One-off sounds.
-  for e in events:self.play(*dict(pickup=('Pickup',.8),win=('Spark2',.7),block=('Bump',.7),spin=('Spin',.8),boost=('Boost',.75),hook=('Boost',.45)).get(e,('Beep',0.)))
+  for e in events:self.play(*dict(pickup=('Pickup',.8),win=('Spark2',.7),block=('Bump',.6),crash=('Bump',1.),spin=('Spin',.8),boost=('Boost',.75),hook=('Boost',.45)).get(e,('Beep',0.)))
   now=dict(level=r.level,mini=r.mini>0,nos=getattr(r,'boosting',False),wall=getattr(r,'wall',False),count=math.ceil(-r.t) if r.t<0 else 0,done=r.pick in r.times)
   if race or now['done']:
    if now['level']>L.get('level',0):self.play('Spark%d'%now['level'],.55)

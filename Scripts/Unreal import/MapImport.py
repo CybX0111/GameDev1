@@ -1,11 +1,16 @@
 """Imports the Christmas map, moving things, mitten karts, water, stars and sounds as new assets under /Game/Spirit/Wide.
 Nothing that was already in the project is changed. The game swaps them in when it starts."""
 from pathlib import Path
-import unreal as u,json,re
+import unreal as u,json,re,time
 PROJECT=Path(u.Paths.convert_relative_path_to_full(u.Paths.project_dir())).resolve();HOME=PROJECT.parents[1];EXP=HOME/'Assets/Exports for Unreal/Wide'
 lib=u.EditorAssetLibrary;tools=u.AssetToolsHelpers.get_asset_tools();mel=u.MaterialEditingLibrary;P=u.MaterialProperty;ROOT='/Game/Spirit/Wide'
 clean=lambda n:re.sub('[^a-z0-9]','',re.sub(r'( part)?(\.\d+)?$','',str(n)).lower())
-def save(o):assert lib.save_loaded_asset(o,False),o.get_path_name()
+def save(o):
+ """Save, trying again for a while if another program is holding the file. An open Unreal editor never lets go: close it first."""
+ for wait in (0,1,2,4,8):
+  if wait:u.SystemLibrary.collect_garbage();time.sleep(wait)
+  if lib.save_loaded_asset(o,False):return
+ raise RuntimeError('could not save '+o.get_path_name())
 def new(name,folder):
  path=folder+'/'+name;m=lib.load_asset(path) if lib.does_asset_exist(path) else tools.create_asset(name,folder,u.Material,u.MaterialFactoryNew());mel.delete_all_material_expressions(m);return m
 def node(m,kind,y=0,**k):
@@ -47,9 +52,19 @@ def stars(k,c,power):
  m=new('M_Star%d'%k,ROOT+'/Materials');m.set_editor_property('shading_model',u.MaterialShadingModel.MSM_UNLIT);t=node(m,u.MaterialExpressionTime);pos=node(m,u.MaterialExpressionLocalPosition,200) if hasattr(u,'MaterialExpressionLocalPosition') else node(m,u.MaterialExpressionWorldPosition,200)
  # Every star keeps its own rhythm, taken from where it hangs.
  n=custom(m,'float3 c=floor(Pos/900.0);float a=frac(sin(dot(c,float3(12.99,78.23,37.72)))*43758.5);float tw=.5+.5*sin(T*(1.1+2.6*a)+a*40+%d);return float3(%f,%f,%f)*%f*(.55+2.2*tw*tw*tw);'%(k,*c,power),F3,400,Pos=pos,T=t);assert mel.connect_material_property(n,'',P.MP_EMISSIVE_COLOR);mel.recompile_material(m);save(m);return m
+def smoke():
+ """Soft puffs: solid in the middle, fading out at the edge. The game turns Fade down as each puff grows."""
+ m=new('M_Smoke',ROOT+'/Materials');m.set_editor_property('shading_model',u.MaterialShadingModel.MSM_UNLIT);m.set_editor_property('blend_mode',u.BlendMode.BLEND_TRANSLUCENT)
+ n=node(m,u.MaterialExpressionPixelNormalWS);v=node(m,u.MaterialExpressionCameraVectorWS,200);f=node(m,u.MaterialExpressionScalarParameter,400,parameter_name='Fade',default_value=0.)
+ assert mel.connect_material_property(custom(m,'return saturate(Fade)*pow(saturate(dot(normalize(N),normalize(V))),1.7);',F1,300,N=n,V=v,Fade=f),'',P.MP_OPACITY);assert mel.connect_material_property(custom(m,'float up=.5+.5*normalize(N).z;return lerp(float3(.30,.30,.42),float3(.95,.90,.92),up);',F3,600,N=n),'',P.MP_EMISSIVE_COLOR);mel.recompile_material(m);save(m);return m
+def toy(name,c):
+ """A colour that stays itself under the bright pink and gold track lights, with its own soft shading."""
+ m=new(name,ROOT+'/Materials');m.set_editor_property('shading_model',u.MaterialShadingModel.MSM_UNLIT);n=node(m,u.MaterialExpressionPixelNormalWS);v=node(m,u.MaterialExpressionCameraVectorWS,200)
+ code='float3 n=normalize(N);float l=.62+.30*n.z+.16*dot(n,normalize(float3(.6,.8,.1)));float rim=pow(1-saturate(dot(n,normalize(V))),4);return float3(%g,%g,%g)*l+rim*.10;'%tuple(c)
+ assert mel.connect_material_property(custom(m,code,F3,300,N=n,V=v),'',P.MP_EMISSIVE_COLOR);mel.recompile_material(m);save(m);return m
 def bring(jobs,folder):
- """Import many FBX files in one go."""
- tasks=[]
+ """Import many FBX files in one go. Returns the names that were new or changed."""
+ tasks=[];names=set()
  for source,name in jobs:
   done=PROJECT/('Content'+folder.removeprefix('/Game')+'/'+name+'.uasset')
   if done.exists() and done.stat().st_mtime>Path(source).stat().st_mtime:continue # already up to date
@@ -58,8 +73,8 @@ def bring(jobs,folder):
   for k,v in dict(combine_meshes=True,convert_scene=True,convert_scene_unit=True,force_front_x_axis=False,transform_vertex_to_absolute=True,auto_generate_collision=False,generate_lightmap_u_vs=False).items():opt.static_mesh_import_data.set_editor_property(k,v)
   t=u.AssetImportTask()
   for k,v in dict(filename=str(source),destination_path=folder,destination_name=name,automated=True,replace_existing=True,replace_existing_settings=True,options=opt,factory=u.FbxFactory()).items():t.set_editor_property(k,v)
-  tasks.append(t)
- tools.import_asset_tasks(tasks)
+  tasks.append(t);names.add(name)
+ tools.import_asset_tasks(tasks);u.log('IMPORTED %s'%sorted(names));return names
 def dress(name,folder,slots,special=None):
  mesh=lib.load_asset(folder+'/'+name);assert isinstance(mesh,u.StaticMesh),name
  for i,s in enumerate(mesh.get_editor_property('static_materials')):
@@ -82,8 +97,9 @@ if which in ('sounds','all'):
    save(s);n+=1
  u.log('SOUNDS_OK %d'%n)
 if which in ('karts','all'):
- names='Santa Pip Frost Crumb Cedar Captain'.split();bring([(EXP/('Karts/%s.fbx'%n),n) for n in names],ROOT+'/Karts')
- for n in names:
+ names='Santa Pip Frost Crumb Cedar Captain'.split();fresh=bring([(EXP/('Karts/%s.fbx'%n),n) for n in names],ROOT+'/Karts')
+ for k,c in json.loads((EXP/'racerlooks.json').read_text()).items():flat('M_R_'+k,c[:3],[q*c[3] for q in c[:3]],.8)
+ for n in sorted(fresh):
   slots=have('/Game/Spirit/Holiday/Meshes/'+n);slots.update(have(ROOT+'/Meshes/Santa') if n=='Santa' else {})
   for p in lib.list_assets(ROOT+'/Materials'):
    q=p.split('/')[-1].split('.')[0]
@@ -97,10 +113,14 @@ if which in ('map','all'):
  for n in ('world','Noel','Lagoon','Neon'):slots.update(have(ROOT+'/Meshes/'+n))
  pal=json.loads((EXP/'Map/palette.json').read_text());made=[]
  for k,c in pal.items():
-  if clean(k) not in slots:slots[clean(k)]=flat('M_X_'+re.sub('[^A-Za-z0-9]','_',k),[min(1,x) for x in c[:3]],[x*c[6] for x in c[3:6]]);made.append(k)
- u.log('MAP_COLOURS made %s'%made);data=json.loads((PROJECT/'Content/Python/movers.json').read_text());big=['world','Noel','Lagoon','Neon'];small=['Water','Sleigh']+[i['name'] for i in data['items']];folder=ROOT+'/Map';bring([(EXP/('Map/%s.fbx'%n),n) for n in big+small],folder)
- sky=[stars(k,c,p) for k,(c,p) in enumerate((((1,.70,.36),7),((1,.92,.75),10),((1,.66,.62),6.5),((.74,.80,1),8)))]
- for n in big+small:dress(n,folder,slots,water() if n=='Water' else sky[int(n[-1])] if n.startswith('Starlight') else None)
+  if clean(k) in slots:continue
+  q='M_X_'+re.sub('[^A-Za-z0-9]','_',k);old=ROOT+'/Materials/'+q
+  if lib.does_asset_exist(old):slots[clean(k)]=lib.load_asset(old);continue
+  slots[clean(k)]=flat(q,[min(1,x) for x in c[:3]],[x*c[6] for x in c[3:6]]);made.append(k)
+ for k,c in (('Gift_Blue',(.045,.25,.66)),('Gift_Red',(.80,.006,.015))):slots[clean(k)]=toy('M_'+k,c)
+ u.log('MAP_COLOURS made %s'%made);data=json.loads((PROJECT/'Content/Python/movers.json').read_text());big=['world','Noel','Lagoon','Neon'];small=['Water','Sleigh','Gift','GiftShard']+[i['name'] for i in data['items']];folder=ROOT+'/Map';fresh=bring([(EXP/('Map/%s.fbx'%n),n) for n in big+small],folder)
+ sky=lambda i:[stars(k,c,p) for k,(c,p) in enumerate((((1,.70,.36),7),((1,.92,.75),10),((1,.66,.62),6.5),((.74,.80,1),8))) if k==i][0]
+ for n in [n for n in big+small if n in fresh]:dress(n,folder,slots,water() if n=='Water' else sky(int(n[-1])) if n.startswith('Starlight') else None)
  # The moving pieces live in their own small level, which the game streams in.
  les=u.get_editor_subsystem(u.LevelEditorSubsystem);eas=u.get_editor_subsystem(u.EditorActorSubsystem);path=ROOT+'/Movers'
  if lib.does_asset_exist(path):assert les.load_level(path);[eas.destroy_actor(a) for a in eas.get_all_level_actors() if isinstance(a,(u.StaticMeshActor,u.TextRenderActor))]
@@ -112,8 +132,11 @@ if which in ('map','all'):
  away=(0,0,-9000);ball=u.load_asset('/Engine/BasicShapes/Sphere');tube=u.load_asset('/Engine/BasicShapes/Cylinder');glow=lambda n:u.load_asset('/Game/Spirit/Materials/M_W_'+n);n=0
  put(lib.load_asset(folder+'/Water'),'Water',(0,0,-492));put(lib.load_asset(folder+'/Sleigh'),'Sleigh',away)
  for i in data['items']:x,y,z=i['pivot'];put(lib.load_asset(folder+'/'+i['name']),i['name'],(x*100,-y*100,z*100),-i['turn']*57.29578)
+ puff=smoke()
+ for k in range(3):put(lib.load_asset(folder+'/Gift'),'Gift%d'%k,away)
+ for k in range(36):put(lib.load_asset(folder+'/GiftShard'),'Shard%02d'%k,away,m=glow('Stars') if k%6==5 else slots['giftred'] if k%3==2 else None)
  for t in ('express','steam'):
-  for k in range(6):put(ball,'Puff_%s%d'%(t,k),away,m=glow('Powder'))
+  for k in range(16 if t=='steam' else 10):put(ball,'Puff_%s%d'%(t,k),away,m=puff)
  for k,q in enumerate(('Rose','Ice','Amethyst','Amber')):put(tube,'Beam%d'%k,away,m=glow(q))
  for k in range(14):put(ball,'Trail%d'%k,away,m=glow('Stars'))
  a=eas.spawn_actor_from_class(u.TextRenderActor,u.Vector(*away));c=a.get_component_by_class(u.TextRenderComponent);c.set_mobility(u.ComponentMobility.MOVABLE);c.set_horizontal_alignment(u.HorizTextAligment.EHTA_CENTER);c.set_text('');a.set_actor_label('SpeedPanel');a.set_editor_property('tags',['Holiday','HW_SpeedPanel'])

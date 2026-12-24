@@ -4,10 +4,11 @@ blender -b --factory-startup -P racer_parts.py -- <project folder> karts <Name> 
 blender -b --factory-startup -P racer_parts.py -- <project folder> parts             the sorted Blender file
 Writes Assets/Exports for Unreal/Wide/Karts/<Name>.fbx or Characters/Racer Parts.blend. The original files are only read.
 """
-import bpy,sys,numpy as np
+import bpy,sys,json,numpy as np
 from math import *
 from pathlib import Path
 from mathutils import Vector as V
+sys.path.insert(0,str(Path(__file__).resolve().parent));sys.dont_write_bytecode=True;import racer_looks
 a=sys.argv[sys.argv.index('--')+1:];ROOT=Path(a[0]);EXP=ROOT/'Assets/Exports for Unreal'
 NAMES='Santa Pip Frost Crumb Cedar Captain'.split()
 SCALE=dict(Santa=1.117,Captain=1.117,Pip=1.0221,Cedar=1.0221,Frost=1.1515,Crumb=1.1515) # character file to kart file, every kart is 3.2 m long
@@ -91,16 +92,17 @@ def kart(name):
  slot=np.zeros(n,int)
  for f in b.faces:slot[part[f.verts[0].index]]=f.material_index
  glove=next((me.materials[i].name for i in slot[finger]),None);print('HANDS',name,'removed',int(hand.sum()),'palms',int(finger.sum()),'fingers, glove',glove);assert hand.sum()>=2 and finger.sum()==6,(name,hand.sum(),finger.sum())
- bmesh.ops.delete(b,geom=[v for v in b.verts if gone[part[v.index]]],context='VERTS');b.to_mesh(me);b.free()
- have={m.name for m in me.materials};pre=name+'_';key=glove[len(pre):] if glove.startswith(pre) else glove;s=column(name,mittens(name,key,'Cream'))
- s.v=[V(((-p.y*K-shift)*size,p.x*K*size,(p.z*K-lift)*size)) for p in s.v];missing=[pre+k for k in set(s.m) if pre+k not in have];print('NEW SLOTS',name,missing)
- add=mesh(s,'Grip',lambda k:bpy.data.materials.get(pre+k) or bpy.data.materials.new(pre+k));bpy.context.scene.collection.objects.link(add);add.matrix_world=o.matrix_world@o.matrix_world.inverted()
+ old=np.array([racer_looks.gone(name,fc[i],fs[i],me.materials[slot[i]].name) for i in range(n)]);print('LOOKS',name,'replaces',int(old.sum()),'pieces')
+ bmesh.ops.delete(b,geom=[v for v in b.verts if gone[part[v.index]] or old[part[v.index]]],context='VERTS');b.to_mesh(me);b.free()
+ have={m.name for m in me.materials};pre=name+'_';key='Cranberry' if name=='Pip' else glove[len(pre):] if glove.startswith(pre) else glove;s=column(name,mittens(name,key,'Cream'))
+ s.v=[V(((-p.y*K-shift)*size,p.x*K*size,(p.z*K-lift)*size)) for p in s.v];new=racer_looks.looks(name,Shape());k=len(s.v);s.v+=[p*size for p in new.v];s.f+=[tuple(k+i for i in q) for q in new.f];s.m+=new.m;missing=[pre+k for k in set(s.m) if pre+k not in have];print('NEW SLOTS',name,missing)
+ add=mesh(s,'Grip',lambda k:bpy.data.materials.get(pre+k) or bpy.data.materials.new(pre+k));(EXP/'Wide/racerlooks.json').write_text(json.dumps(racer_looks.COLOURS,indent=1));bpy.context.scene.collection.objects.link(add);add.matrix_world=o.matrix_world@o.matrix_world.inverted()
  for q in bpy.context.scene.objects:q.select_set(q in (o,add))
  bpy.context.view_layer.objects.active=o;bpy.ops.object.join();o.name=name;(EXP/'Wide/Karts').mkdir(exist_ok=True)
  bpy.ops.export_scene.fbx(filepath=str(EXP/('Wide/Karts/%s.fbx'%name)),use_selection=True,object_types={'MESH'},axis_forward='-Y',axis_up='Z',bake_anim=False,apply_scale_options='FBX_SCALE_UNITS');print('KART',name,len(o.data.vertices),[round(x,2) for x in o.dimensions])
  if len(a)>3:shots(a[3],name,V((-.036,0,2))*size)
 def shots(folder,name,t):
- S=bpy.context.scene;S.render.engine='BLENDER_WORKBENCH';S.display.shading.color_type='MATERIAL';S.render.resolution_x=S.render.resolution_y=520;import json;pal=json.loads((EXP/'Karts/racerpalette.json').read_text(encoding='utf-8-sig'))
+ S=bpy.context.scene;S.render.engine='BLENDER_WORKBENCH';S.display.shading.color_type='MATERIAL';S.render.resolution_x=S.render.resolution_y=520;pal=json.loads((EXP/'Karts/racerpalette.json').read_text(encoding='utf-8-sig'))
  for m in bpy.data.materials:m.diffuse_color=(*[min(1,x) for x in pal.get(m.name,pal.get(m.name.replace('_',' '),[.9,.9,.9]))[:3]],1)
  c=bpy.data.objects.new('c',bpy.data.cameras.new('c'));S.collection.objects.link(c);S.camera=c;c.data.type='ORTHO';c.data.ortho_scale=2.7;t=V((.7,0,GRIP[name][1]*SCALE[name]))
  for n,p in (('a',(5,-3,2.6)),('b',(3,-7,.3))):c.location=t+V(p);c.rotation_euler=(-V(p)).to_track_quat('-Z','Y').to_euler();S.render.filepath=folder+'/k_%s_%s.png'%(name,n);bpy.ops.render.render(write_still=True)

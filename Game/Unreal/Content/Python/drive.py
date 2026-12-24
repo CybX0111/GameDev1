@@ -2,6 +2,8 @@ from math import sin,dist,hypot
 from bisect import bisect_right
 HALF=4.2 # drivable distance from the centre line to each edge, metres
 TIERS=((2.3,3,1.5),(1.35,2,1.),(.6,1,.55)) # drift charge, spark level, boost seconds
+# Santa, Pip, Frost, Crumb, Cedar, Captain: how heavy each one is and how far it reaches to each side, metres.
+WEIGHT=(1.35,.75,1.,1.,.75,1.35);REACH=(1.25,.75,1.15,1.15,.75,1.25);LONG=3.3
 class Records:
  def __init__(self,file):
   self.file=file;self.best=float('inf')
@@ -24,6 +26,8 @@ class Race:
   self.cars=[[-4.7-5.8*(i//3),(i%3-1)*HALF*.723,0.] for i in range(6)] # two rows of three, one per painted box
   self.cars[pick],self.cars[4]=self.cars[4],self.cars[pick] # player starts back middle, with the whole line-up in view
   self.place=4
+  # Crashes: sideways shove (m/s), wobble (degrees and its speed), bounce height (cm and its speed), and what just happened.
+  self.knock=[0.]*6;self.wob=[0.]*6;self.wobv=[0.]*6;self.rise=[0.]*6;self.risev=[0.]*6;self.side=[0.]*6;self.hits=[];self.rest={}
  def at(self,s,x=0):
   s%=self.L;i=bisect_right(self.d,s)-1;f=(s-self.d[i])/(self.d[i+1]-self.d[i]);n=len(self.p)-1
   # Curve through the route points. Straight pieces between them kick the kart sideways at every point.
@@ -38,7 +42,7 @@ class Race:
    self.held=boost
    return
   self.t=max(0.,self.t)
-  solo=getattr(self,"solo",False)
+  solo=getattr(self,"solo",False);was=[c[1] for c in self.cars]
   for i,c in enumerate(self.cars):
    if solo and i!=self.pick:continue
    if i in self.times:
@@ -96,7 +100,7 @@ class Race:
     self.slip=getattr(self,'slip',0)+(self.yawrate*(.31 if skidding else .028)-getattr(self,'slip',0))*(1-exp(-dt*(8 if skidding else 10)))
     travel=self.heading-self.slip
     self.slide=sin(travel)*v
-    x+=self.slide*dt
+    x+=(self.slide+self.knock[i])*dt
     self.wall=abs(x)>=HALF and x*self.slide>0
     if self.wall:
      # Redirect outward motion along the rail, without a rebound or drag.
@@ -110,7 +114,7 @@ class Race:
     aim=3.4*sin(i*4+s*.017)
     for j,(q,y,_) in enumerate(self.cars):
      if i!=j and 0<q-s<12 and abs(x-y)<2.6:aim=y+3 if y<0 else y-3
-    x+=max(-4*dt,min(4*dt,aim-x))
+    x+=max(-4*dt,min(4*dt,aim-x))*(1 if abs(self.knock[i])<1 else .25)+self.knock[i]*dt
    if i==self.pick:
     accel=23 if use or self.mini else 16*float(gas);decel=6+24*float(brake)
     if v<=0 and brake:decel=10*float(brake)
@@ -121,11 +125,11 @@ class Race:
     self.heading=(self.bearing-next_road+pi)%(2*pi)-pi
    else:
     v+=max(-10*dt,min(16*dt,target-v));q=s+v*dt
-   for j,(a,b,_) in enumerate(self.cars):
-    if not solo and j not in self.times and i!=j and 0<a-s<5 and abs(x-b)<2.3:q=min(q,max(s,a-3.6))
    c[:]=q,max(-HALF,min(HALF,x)),v
    if q>=3*self.L:
     self.times[i]=self.t-dt*(q-3*self.L)/max(.00001,q-s);c[2]=max(10.,v)
+  self.side=[(c[1]-w)/dt for c,w in zip(self.cars,was)]
+  self.collide(dt,solo)
   self.order=sorted(self.times,key=self.times.get)
   p=self.cars[self.pick][0];self.place=1+self.order.index(self.pick) if self.pick in self.times else 1+sum(a[0]>p for a in self.cars)
   self.cue='Winner' if self.order else 'Final' if p>=2*self.L else 'Cruise'
@@ -133,3 +137,42 @@ class Race:
   self.done=len(self.order)==(1 if solo else len(self.cars)) and self.t-max(self.times.values())>=2.5
   if not solo and self.order and self.t-min(self.times.values())>=15:
    self.order+=sorted((i for i in range(len(self.cars)) if i not in self.times),key=lambda i:-self.cars[i][0]);self.place=1+self.order.index(self.pick);self.done=True
+ def collide(self,dt,solo):
+  """Racers are solid: they shunt from behind, shoulder each other sideways, wobble and hop. Heavier ones win the push."""
+  from math import exp
+  for i in range(len(self.cars)):
+   self.knock[i]*=exp(-dt*4.2)
+   self.wobv[i]+=(-130*self.wob[i]-9*self.wobv[i])*dt;self.wob[i]+=self.wobv[i]*dt
+   if self.rise[i]>0 or self.risev[i]>0:
+    self.risev[i]-=1500*dt;self.rise[i]+=self.risev[i]*dt
+    if self.rise[i]<=0:self.rise[i]=0.;self.risev[i]=-.3*self.risev[i] if self.risev[i]<-110 else 0.
+  if solo:return
+  n=len(self.cars)
+  for i in range(n):
+   for j in range(i+1,n):
+    if i in self.times or j in self.times:continue
+    a,b=self.cars[i],self.cars[j];ds=(b[0]-a[0]+self.L/2)%self.L-self.L/2;dx=b[1]-a[1];wide=REACH[i]+REACH[j];deep=LONG-abs(ds);over=wide-abs(dx)
+    if deep<=0 or over<=0:continue
+    mi,mj=WEIGHT[i],WEIGHT[j];share=mj/(mi+mj)
+    if over/wide<deep/LONG: # side by side
+     way=1 if dx>=0 else -1
+     a[1]=max(-HALF,min(HALF,a[1]-way*over*share));b[1]=max(-HALF,min(HALF,b[1]+way*over*(1-share)))
+     left=wide-abs(b[1]-a[1]) # one is against the rail: the other gives way
+     if left>1e-6:
+      if abs(a[1])>=HALF:b[1]=a[1]+way*wide
+      else:a[1]=b[1]-way*wide
+     close=(self.side[i]-self.side[j])*way
+     if close<=0:continue
+     push=1.45*close*mi*mj/(mi+mj);self.knock[i]-=way*push/mi;self.knock[j]+=way*push/mj;power=close;turn=(way,way)
+    else: # nose to tail
+     back,front=(i,j) if ds>=0 else (j,i);A,B=self.cars[back],self.cars[front];mb,mf=WEIGHT[back],WEIGHT[front]
+     A[0]-=deep*mf/(mb+mf);B[0]+=deep*mb/(mb+mf);close=A[2]-B[2]
+     if close<=0:continue
+     push=1.3*close*mb*mf/(mb+mf);A[2]-=push/mb;B[2]+=push/mf
+     off=max(-1,min(1,(B[1]-A[1])/wide));self.knock[front]+=off*close*.45*mb/(mb+mf);self.knock[back]-=off*close*.3*mf/(mb+mf);power=close
+     turn=((-off,-off*.5) if back==j else (-off*.5,-off)) if abs(off)>.08 else (.25,-.25)
+    if power<1.2 or self.t<self.rest.get((i,j),-1):continue
+    self.rest[i,j]=self.t+.4;hit=min(1.,power/14)
+    for k,w,m in ((i,turn[0],mi),(j,turn[1],mj)):self.wobv[k]+=w*(90+330*hit)/m;self.risev[k]=max(self.risev[k],(70+190*hit)/m**.5);self.rise[k]=max(self.rise[k],.01)
+    self.hits.append((i,j,hit,(a[0]+ds/2)%self.L,(a[1]+b[1])/2))
+  for k in range(n):self.knock[k]=max(-9.,min(9.,self.knock[k]))

@@ -1,7 +1,8 @@
 """Lays the Christmas map out in one folder, adds the casino roads and exports it all for Unreal.
 
 blender -b --factory-startup -P christmas_map.py -- <project folder> build
-blender -b --factory-startup -P christmas_map.py -- <project folder> export <world|Noel|Lagoon|Neon|movers>
+blender -b --factory-startup -P christmas_map.py -- <project folder> train          (run once after build)
+blender -b --factory-startup -P christmas_map.py -- <project folder> export <world|Noel|Lagoon|Neon|movers> [name ...]
 build  reads  Assets/Blender track/Track Parts.blend (never changed), writes Assets/Blender track/Christmas Map.blend
 export reads  Assets/Blender track/Christmas Map.blend, writes Assets/Exports for Unreal/Wide/Map/
 Move things in Christmas Map.blend, save, then run export and Scripts/Unreal import/MapImport.py to see it in the game.
@@ -348,6 +349,38 @@ def boards():
   lit=[box(g) for g in parts if names[g[0].material_index]=='Arcade' and max(f.calc_area() for f in g)>5]
   kill=[g for g in parts for lo,hi in [box(g)] if names[g[0].material_index] in ('Arcade','Brass') and np.linalg.norm(hi-lo)>2 and any((lo>a-.8).all() and (hi<c+.8).all() for a,c in lit)]
   bmesh.ops.delete(b,geom=[f for g in kill for f in g],context='FACES');bmesh.ops.delete(b,geom=[v for v in b.verts if not v.link_faces],context='VERTS');b.to_mesh(o.data);b.free();print('BOARDS',n,'lit',len(lit),'removed',len(kill))
+def train():
+ """The whole mountain train moves: engine and three coaches, coupled. The rails stay put and nothing is left parked."""
+ import bmesh;D=bpy.data.objects;S=bpy.context.scene;bpy.context.view_layer.update();o=D['Tree 0471'];assert 'Steam2' not in D,'already done'
+ def names(q):return np.array([m.name.split(' part')[0] for m in q.data.materials])
+ def take(q,pick,name):
+  """Move these loose parts out of an object into a new one."""
+  part=loose(q)[0];mask=pick[part];out=q.copy();out.data=q.data.copy();out.name=name;q.users_collection[0].objects.link(out)
+  for x,bad in ((out,~mask),(q,mask)):
+   b=bmesh.new();b.from_mesh(x.data);b.verts.ensure_lookup_table();bmesh.ops.delete(b,geom=[b.verts[i] for i in np.flatnonzero(bad)],context='VERTS');b.to_mesh(x.data);b.free()
+  bpy.context.view_layer.update();return out
+ def join(into,*more):
+  with bpy.context.temp_override(active_object=into,object=into,selected_objects=[into,*more],selected_editable_objects=[into,*more]):bpy.ops.object.join()
+ for q in S.collection.children[0].children:q.hide_viewport=False
+ for lc in S.view_layers[0].layer_collection.children[0].children:lc.exclude=False;lc.hide_viewport=False
+ p,lo,hi,mi=loose(o);c=(lo+hi)/2;n=names(o)[mi];on=(abs(c[:,0]+41.1)<2.7)&(lo[:,2]>1.45)&(hi[:,2]<9)
+ parked=on&(c[:,1]>143.2)&(c[:,1]<164.4)&(hi[:,1]-lo[:,1]<10.4)&np.isin(n,('Powder','Brass','Champagne','Fir','Jet','Silver','Soda','Vanilla'));print('PARKED COACH pieces',int(parked.sum()));old=take(o,parked,'old');bpy.data.objects.remove(old,do_unlink=True)
+ for k,(mat,a0,a1) in enumerate((('Velvet',177,180),('Powder',165,175.5))):
+  p,lo,hi,mi=loose(o);c=(lo+hi)/2;pick=(abs(c[:,0]+41.1)<2.7)&(lo[:,2]>1.45)&(hi[:,2]<9)&(c[:,1]>a0)&(c[:,1]<a1)&(names(o)[mi]==mat);print('PUT BACK on Steam%d'%k,mat,int(pick.sum()));join(D['Steam%d'%k],take(o,pick,'lost'))
+ for k in (0,1):
+  s=D['Steam%d'%k];p,lo,hi,mi=loose(s);rail=(names(s)[mi]=='Silver')&(hi[:,2]<1.6);print('RAILS returned from Steam%d'%k,int(rail.sum()));join(o,take(s,rail,'rail'))
+ jet=next(m for m in D['Steam1'].data.materials if m.name.startswith('Jet'));bits=[]
+ def rod(p,q,r):
+  p,q=np.array(p),np.array(q);d=q-p;L=np.linalg.norm(d);u=np.cross(d,(0,0,1.) if abs(d[2])<.9*L else (1.,0,0));u/=np.linalg.norm(u);w=np.cross(d/L,u);v=[(e+(u*cos(tau*j/10)+w*sin(tau*j/10))*r).tolist() for e in (p,q) for j in range(10)];me=bpy.data.meshes.new('rod');me.from_pydata(v,[],[(j,(j+1)%10,10+(j+1)%10,10+j) for j in range(10)]+[tuple(range(9,-1,-1)),tuple(range(10,20))]);me.materials.append(jet);x=bpy.data.objects.new('rod',me);D['Steam1'].users_collection[0].objects.link(x);bits.append(x)
+ rod((-41.1,174.7,2.75),(-41.1,176.6,2.75),.13)
+ for w in (-1,1): # side chains, sagging between the cars
+  y=np.linspace(174.9,176.3,7);z=2.95-.22*np.sin(np.linspace(0,pi,7))
+  for i in range(6):rod((-41.1+w*(.8+.05*(i%2)),y[i],z[i]),(-41.1+w*(.8+.05*(i%2)),y[i+1],z[i+1]),.06)
+ bpy.context.view_layer.update();join(D['Steam1'],*bits);info=json.loads(S['movers']);i1=next(i for i in info['items'] if i['name']=='Steam1');i1['offset']=10.75
+ for k in (2,3):
+  s=D['Steam1'].copy();s.data=s.data.copy();s.name='Steam%d'%k;s.location.y=170.3-10.9*(k-1);D['Steam1'].users_collection[0].objects.link(s);info['items'].insert(info['items'].index(i1)+k-1,dict(i1,name='Steam%d'%k,pivot=[float(x) for x in s.location],offset=10.75+10.9*(k-1)))
+ S['movers']=json.dumps(info);bpy.context.view_layer.update();p,lo,hi,mi=loose(o);c=(lo+hi)/2;left=(abs(c[:,0]+41.1)<2.7)&(lo[:,2]>1.6)&(hi[:,2]<9)&(c[:,1]>144)&(c[:,1]<188);print('STILL ON THE TRACK',sorted(set(names(o)[mi][left])),'home',[q.name for q in o.users_collection])
+ bpy.context.preferences.filepaths.save_version=0;bpy.ops.wm.save_as_mainfile(filepath=str(FILE),compress=True);print('TRAIN SAVED',{k:len(D['Steam%d'%k].data.vertices) for k in range(4)})
 GROUPS=dict(world=('01','02','03','04','05','06','11','13','17'),Noel=('08','12','18','20'),Lagoon=('09','10','19','21','22'),Neon=('07',))
 def export(which):
  bpy.ops.wm.open_mainfile(filepath=str(FILE));S=bpy.context.scene;OUT.mkdir(parents=True,exist_ok=True);bpy.context.view_layer.update()
@@ -358,17 +391,17 @@ def export(which):
   if not q.name.startswith('99'):q.hide_viewport=False
  for lc in S.view_layers[0].layer_collection.children[0].children:lc.exclude=False;lc.hide_viewport=False
  if which=='movers':
-  data=json.loads(S['movers']);n=241;half=560.;x=np.linspace(-half,half,n);X,Y=np.meshgrid(x,x);me=bpy.data.meshes.new('Water');me.from_pydata(np.c_[X.ravel(),Y.ravel(),np.zeros(n*n)].tolist(),[],[(i*n+j,i*n+j+1,(i+1)*n+j+1,(i+1)*n+j) for i in range(n-1) for j in range(n-1)]);me.materials.append(bpy.data.materials['Atlantic part']);w=bpy.data.objects.new('Water',me);S.collection.objects.link(w);save([w],'Water')
+  only=a[3:];data=json.loads(S['movers']);n=241;half=560.;x=np.linspace(-half,half,n);X,Y=np.meshgrid(x,x);me=bpy.data.meshes.new('Water');me.from_pydata(np.c_[X.ravel(),Y.ravel(),np.zeros(n*n)].tolist(),[],[(i*n+j,i*n+j+1,(i+1)*n+j+1,(i+1)*n+j) for i in range(n-1) for j in range(n-1)]);me.materials.append(bpy.data.materials['Atlantic part']);w=bpy.data.objects.new('Water',me);S.collection.objects.link(w);only or save([w],'Water')
   pal={}
   for m in bpy.data.materials:
    b=m.node_tree and m.node_tree.nodes.get('Principled BSDF')
    if b:i=b.inputs;pal[m.name.replace(' part','')]=[*[round(q,4) for q in i['Base Color'].default_value[:3]],*[round(q,4) for q in i['Emission Color'].default_value[:3]],round(i['Emission Strength'].default_value,3)]
-  (OUT/'palette.json').write_text(json.dumps(pal,indent=0))
+  if not only:(OUT/'palette.json').write_text(json.dumps(pal,indent=0))
   for it in data['items']:
    o=S.objects[it['name']];it['pivot']=[round(q,3) for q in o.location];it['turn']=round(o.rotation_euler.z,4);o.location=(0,0,0);o.rotation_euler=(0,0,0);bpy.context.view_layer.update()
    if it['kind']=='stars': # bigger, so they still sparkle from the driver's seat
     part=loose(o)[0];v=np.array([q.co for q in o.data.vertices]);n=part.max()+1;c=np.stack([np.bincount(part,v[:,k],n)/np.bincount(part,minlength=n) for k in range(3)],1)[part];o.data.vertices.foreach_set('co',(c+(v-c)*2.3).ravel());o.data.update()
-   save([o],it['name'])
+   if not only or it['name'] in only:save([o],it['name'])
   (ROOT/'Game/Unreal/Content/Python/movers.json').write_text(json.dumps(data));print('EXPORTED movers',len(data['items']));return
  obs=[o for q in S.collection.children[0].children if q.name[:2] in GROUPS[which] for o in q.objects if o.type=='MESH' and o.name not in ('Sea 0','Tidal swell') and len(o.data.polygons)]
  for o in S.objects:o.select_set(False)
@@ -387,5 +420,6 @@ def export(which):
  for m in mats:o.data.materials.append(m)
  o.data.polygons.foreach_set('material_index',np.array(remap,'i')[mi]);save([o],which);print('EXPORTED',which,len(o.data.vertices),'verts',len(mats),'materials')
 if a[1]=='build':build()
+elif a[1]=='train':bpy.ops.wm.open_mainfile(filepath=str(FILE));train()
 elif a[1]=='tidy':bpy.ops.wm.open_mainfile(filepath=str(FILE));lanterns();boards();bpy.context.preferences.filepaths.save_version=0;bpy.ops.wm.save_as_mainfile(filepath=str(FILE),compress=True)
 else:export(a[2])
