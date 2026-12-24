@@ -21,9 +21,9 @@ def music(cue):
   else:snd.PlaySound(None,0)
  except Exception as exc:u.log_warning(str(exc))
  track=cue
-SOLO=True
+SOLO=False # start with all six racers; Y on the menu switches to solo
 def grid():
- r=Race(path,names.index('Cedar') if SOLO else 0);r.solo=SOLO
+ r=Race(path,names.index('Cedar'));r.solo=SOLO
  if SOLO:r.cars[r.pick]=[-4.,0.,0.];r.t=0.
  return r
 SPARK=['Ice','Amber','Rose']
@@ -196,8 +196,8 @@ class HolidayDisplay:
 
 class Session:
  def __init__(self,w,pc):
-  self.pc=pc;self.w=w;self.r=grid();self.menu=not SOLO;self.prev=set();self.cache={}
-  actors=G.get_all_actors_of_class(w,u.Actor);upgrade(actors);self.obj={str(t):a for a in actors for t in a.tags};self.cam=self.obj['Chase'];pc.set_view_target_with_blend(self.cam);pawn=G.get_player_pawn(w,0)
+  self.pc=pc;self.w=w;self.menu=not SOLO;self.prev=set();self.cache={}
+  actors=G.get_all_actors_of_class(w,u.Actor);upgrade(actors);self.r=grid();self.obj={str(t):a for a in actors for t in a.tags};self.cam=self.obj['Chase'];pc.set_view_target_with_blend(self.cam);pawn=G.get_player_pawn(w,0)
   if pawn:pawn.disable_input(pc);pawn.set_actor_hidden_in_game(True)
   # Motion blur smears the whole street at racing speed.
   for c in ('r.MotionBlurQuality 0','r.TSR.History.ScreenPercentage 150','r.Tonemapper.Sharpen 0.5'):u.SystemLibrary.execute_console_command(w,c)

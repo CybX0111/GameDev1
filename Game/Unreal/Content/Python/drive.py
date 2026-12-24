@@ -21,7 +21,9 @@ class Race:
   self.L=self.d[-1];self.pick=pick;self.done=False;self.t=-3.;self.charge=1.;self.place=1;self.times={};self.order=[];self.cue=None;self.slide=0.;self.drift=0.
   self.level=0;self.mini=0.;self.lean=0.
   self.launch=False;self.held=False
-  self.cars=[[-4-5*(i//3),(i%3-1)*2.8,0.] for i in range(6)]
+  self.cars=[[-4.7-5.8*(i//3),(i%3-1)*HALF*.723,0.] for i in range(6)] # two rows of three, one per painted box
+  self.cars[pick],self.cars[4]=self.cars[4],self.cars[pick] # player starts back middle, with the whole line-up in view
+  self.place=4
  def at(self,s,x=0):
   s%=self.L;i=bisect_right(self.d,s)-1;f=(s-self.d[i])/(self.d[i+1]-self.d[i]);n=len(self.p)-1
   # Curve through the route points. Straight pieces between them kick the kart sideways at every point.
