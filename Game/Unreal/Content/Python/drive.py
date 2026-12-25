@@ -1,9 +1,14 @@
 from math import sin,dist,hypot
+import random
 from bisect import bisect_right
 HALF=4.2 # drivable distance from the centre line to each edge, metres
 TIERS=((2.3,3,1.5),(1.35,2,1.),(.6,1,.55)) # drift charge, spark level, boost seconds
+# Rivals: most they ease off (m/s), how hard they chase for each metre, how far ahead they like to be (m), and their top pace (m/s).
+CHASE=(3.,.09,65.,31.8)
+# Slipstream, the same for all six: nearest and farthest gap (m), how well lined up (m), seconds to build, seconds to fade, extra speed (m/s).
+WIND=(3.4,17.,1.5,1.1,.9,3.2)
 # Santa, Pip, Frost, Crumb, Cedar, Captain: how heavy each one is and how far it reaches to each side, metres.
-WEIGHT=(1.35,.75,1.,1.,.75,1.35);REACH=(1.25,.75,1.15,1.15,.75,1.25);LONG=3.3
+WEIGHT=(1.1,.92,1.,1.,.92,1.1);REACH=(1.25,.75,1.15,1.15,.75,1.25);LONG=3.3
 class Records:
  def __init__(self,file):
   self.file=file;self.best=float('inf')
@@ -25,9 +30,13 @@ class Race:
   self.launch=False;self.held=False
   self.cars=[[-4.7-5.8*(i//3),(i%3-1)*HALF*.723,0.] for i in range(6)] # two rows of three, one per painted box
   self.cars[pick],self.cars[4]=self.cars[4],self.cars[pick] # player starts back middle, with the whole line-up in view
+  rest=[i for i in range(6) if i!=pick];spots=[self.cars[i] for i in rest];random.shuffle(spots) # rivals swap boxes every race, so nobody always starts in front
+  for i,c in zip(rest,spots):self.cars[i]=c
   self.place=4
   # Crashes: sideways shove (m/s), wobble (degrees and its speed), bounce height (cm and its speed), and what just happened.
   self.knock=[0.]*6;self.wob=[0.]*6;self.wobv=[0.]*6;self.rise=[0.]*6;self.risev=[0.]*6;self.side=[0.]*6;self.hits=[];self.rest={}
+  self.wind=[0.]*6;self.form=random.sample(range(6),6) # wind picked up behind others; whose turn it is to feel quick
+  self.flying=set() # racers sailing over everyone on a hook
  def at(self,s,x=0):
   s%=self.L;i=bisect_right(self.d,s)-1;f=(s-self.d[i])/(self.d[i+1]-self.d[i]);n=len(self.p)-1
   # Curve through the route points. Straight pieces between them kick the kart sideways at every point.
@@ -42,14 +51,16 @@ class Race:
    self.held=boost
    return
   self.t=max(0.,self.t)
-  solo=getattr(self,"solo",False);was=[c[1] for c in self.cars]
-  for i,c in enumerate(self.cars):
+  solo=getattr(self,"solo",False);was=[c[1] for c in self.cars];self.draft(dt,solo)
+  for i in self.form: # a different order every race, so the first in the list never has an edge
+   c=self.cars[i]
    if solo and i!=self.pick:continue
    if i in self.times:
     from math import exp
     c[2]+=(13.-c[2])*(1-exp(-dt*1.65));c[0]+=dt*c[2]
     c[1]+=((3.65 if i%2 else -3.65)-c[1])*(1-exp(-dt*1.4))
     if i==self.pick:
+     self.boosting=self.launch=False;self.mini=0. # over the line: everything off
      self.heading=getattr(self,'heading',0)*exp(-dt*7);self.slip=0.;self.yawrate=0.;self.hop=0.;self.puff=0.
     continue
    s,x,v=c
@@ -64,10 +75,11 @@ class Race:
     if use:
      self.burst=max(0,self.burst-dt);self.charge=0.
     else:
-     self.burst=0.;self.charge=min(1,self.charge+dt/6)
+     self.burst=0.;self.launch=False;self.charge=min(1,self.charge+dt/6)
      if self.charge>.999999:self.charge=1.
     self.mini=0. if brake else max(0.,self.mini-dt)
     target=(0 if v>0 else -10*float(brake)) if brake else 0 if not gas else 38 if use else 36 if self.mini else 29*float(gas)
+    if gas and not brake:target+=WIND[5]*self.wind[i]
     turn=max(-1,min(1,turn))
     if drifting and not getattr(self,'driftHeld',False) and v>7 and getattr(self,'air',0)<=0:self.air=.22
     self.driftHeld=drifting;self.air=max(0.,getattr(self,'air',0)-dt);phase=self.air/.22;self.hop=120*phase*(1-phase)
@@ -110,10 +122,16 @@ class Race:
      self.bearing=road+travel
 
    else:
-    target=25+i*.55+1.8*sin(self.t*.6+i)
-    aim=3.4*sin(i*4+s*.017)
-    for j,(q,y,_) in enumerate(self.cars):
-     if i!=j and 0<q-s<12 and abs(x-y)<2.6:aim=y+3 if y<0 else y-3
+    # Everyone has the same pace. Each gets quicker and slower spells in turn, so the lead keeps changing hands.
+    turnup=sin(self.t*.22+self.form[i]*1.0472);target=26.4+1.2*turnup
+    # Keep it a race: chase the player and try to get past, but ease off when far in front. Flat-out driving still beats them.
+    if self.t>4:
+     ease,pull,want,top=CHASE;target+=max(-ease,min(top+turnup-target,(min(self.cars[self.pick][0],3*self.L)+want-s)*pull))
+    target+=WIND[5]*self.wind[i]
+    aim=3.4*sin(self.form[i]*4+s*.017)
+    ahead=[(q-s,y) for j,(q,y,_) in enumerate(self.cars) if i!=j and 0<q-s<WIND[1] and abs(x-y)<2.6]
+    if ahead:
+     gap,y=min(ahead);aim=y if gap>=12 else y+3 if y<0 else y-3 # tuck in behind the nearest one, then swing out and pass
     x+=max(-4*dt,min(4*dt,aim-x))*(1 if abs(self.knock[i])<1 else .25)+self.knock[i]*dt
    if i==self.pick:
     accel=23 if use or self.mini else 16*float(gas);decel=6+24*float(brake)
@@ -137,6 +155,13 @@ class Race:
   self.done=len(self.order)==(1 if solo else len(self.cars)) and self.t-max(self.times.values())>=2.5
   if not solo and self.order and self.t-min(self.times.values())>=15:
    self.order+=sorted((i for i in range(len(self.cars)) if i not in self.times),key=lambda i:-self.cars[i][0]);self.place=1+self.order.index(self.pick);self.done=True
+ def draft(self,dt,solo):
+  """Sit straight behind anyone and they take the wind for you: it builds up, then lingers just long enough to swing past."""
+  from math import cos
+  near,far,line,build,fade,_=WIND
+  for i,(s,x,v) in enumerate(self.cars):
+   tucked=not solo and self.t>1 and v>14 and i not in self.times and i not in self.flying and (i!=self.pick or cos(getattr(self,'heading',0))>.9) and any(j!=i and j not in self.times and j not in self.flying and near<(c[0]-s+self.L/2)%self.L-self.L/2<far and abs(c[1]-x)<line and c[2]>12 for j,c in enumerate(self.cars))
+   self.wind[i]=min(1.,self.wind[i]+dt/build) if tucked else max(0.,self.wind[i]-dt/fade)
  def collide(self,dt,solo):
   """Racers are solid: they shunt from behind, shoulder each other sideways, wobble and hop. Heavier ones win the push."""
   from math import exp
@@ -148,9 +173,9 @@ class Race:
     if self.rise[i]<=0:self.rise[i]=0.;self.risev[i]=-.3*self.risev[i] if self.risev[i]<-110 else 0.
   if solo:return
   n=len(self.cars)
-  for i in range(n):
-   for j in range(i+1,n):
-    if i in self.times or j in self.times:continue
+  for q,i in enumerate(self.form):
+   for j in self.form[q+1:]:
+    if i in self.times or j in self.times or i in self.flying or j in self.flying:continue
     a,b=self.cars[i],self.cars[j];ds=(b[0]-a[0]+self.L/2)%self.L-self.L/2;dx=b[1]-a[1];wide=REACH[i]+REACH[j];deep=LONG-abs(ds);over=wide-abs(dx)
     if deep<=0 or over<=0:continue
     mi,mj=WEIGHT[i],WEIGHT[j];share=mj/(mi+mj)

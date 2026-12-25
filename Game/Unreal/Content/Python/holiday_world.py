@@ -16,14 +16,14 @@ class Movers:
   self.w=world;self.t=0.;self.items=[];self.puffs=[];self.fly=None;self.sleigh=None;self.beams=[]
   data=json.loads((Path(__file__).resolve().parent/'movers.json').read_text());self.loop=[(x,-y) for x,y in data['loop']];d=[0.]
   for a,b in zip(self.loop,self.loop[1:]+self.loop[:1]):d.append(d[-1]+math.dist(a,b))
-  self.d=d;self.data=data['items'];self.stage=None;self.trail=[];self.gifts=[];self.shards=[];self.next=0;self.tries=0;self.panel=None;self.level=None
+  self.d=d;self.data=data['items'];self.stage=None;self.trail=[];self.gifts=[];self.shards=[];self.next=0;self.tries=0;self.panel=None;self.names=[];self.level=None
   if exists(ROOT+'Movers'):self.level=u.LevelStreamingDynamic.load_level_instance(world,ROOT+'Movers',V(),R())
   else:u.log_warning('Holiday world: the Movers level is missing, run MapImport.py')
  def bind(self):
   """Pick up the pieces once their level has streamed in."""
   got={str(t)[3:]:a for a in G.get_all_actors_with_tag(self.w,'Holiday') for t in a.tags if str(t).startswith('HW_')}
   if not got:return False
-  self.panel=got.pop('SpeedPanel',None)
+  self.panel=got.pop('SpeedPanel',None);self.names=[got.pop('Name%d'%k) for k in range(3) if 'Name%d'%k in got]
   for i in self.data:
    if i['name'] in got:x,y,z=i['pivot'];self.items.append((i['kind'],got[i['name']],i,(x,-y,z)))
   parent=u.load_asset(ROOT+'Materials/M_Smoke')
@@ -135,6 +135,10 @@ class Sound:
    if not a:return
    c=self.on[slot]=(n,a)
   c[1].set_volume_multiplier(volume);c[1].set_pitch_multiplier(max(.3,min(3.,pitch)))
+ def line_up(self):
+  """Pick and load the first song early; it then fades in."""
+  if self.songs and not self.queue:self.queue=self.songs[:];random.shuffle(self.queue)
+  if self.queue:self.soon=u.load_asset(self.queue[0]);self.last['music']=0.
  def next_song(self):
   if self.song:self.song.stop();self.song=None
   if not self.songs:return
@@ -150,7 +154,7 @@ class Sound:
   if self.songs and (not self.song or (self.started>2 and not self.song.is_playing())):self.next_song()
   self.duck=max(0.,self.duck-dt)
   if self.song:
-   want=loud*(.62 if session.menu or r.done else .40)*(.6 if self.duck>0 else 1);L['music']=L.get('music',want)+(want-L.get('music',want))*min(1,dt*4);self.song.set_volume_multiplier(max(.001,L['music']))
+   want=loud*(.78 if session.menu or r.done else .54)*(.6 if self.duck>0 else 1);L['music']=L.get('music',want)+(want-L.get('music',want))*min(1,dt*4);self.song.set_volume_multiplier(max(.001,L['music']))
   # Engine: revs climb through each gear and drop on the change.
   g=getattr(session,'gear',0);frac=max(0,min(1,(v-g*7+2)/9));want=.72+.42*frac+.07*g+.10*gas+(.10 if getattr(r,'boosting',False) or r.mini>0 else 0)
   if race and (r.t<0 or v<1):want=.68+.55*gas
